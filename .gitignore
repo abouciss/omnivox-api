@@ -1,0 +1,15 @@
+# Secrets and session (never commit)
+.env
+session.json
+*.session.json
+
+# Saved HTML pages (may contain your name, grades, messages)
+*.html
+debug_pages/
+samples/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc

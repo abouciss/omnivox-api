@@ -1,0 +1,141 @@
+"""Unofficial, read-only Omnivox API. Run: python main.py"""
+from __future__ import annotations
+
+import logging
+import secrets
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+
+import uvicorn
+from fastapi import Depends, FastAPI, HTTPException, Security
+from fastapi.security import APIKeyHeader
+
+from omnivox.client import OmnivoxClient
+from omnivox.config import load_settings
+from omnivox.data import NotFound, NotReady, Store, UnreadMessageRefused, describe
+from omnivox.scheduler import Scheduler
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+settings = load_settings()
+if len(settings.api_key) < 16:
+    raise SystemExit("Set API_KEY in .env (16+ characters). See .env.example.")
+
+client = OmnivoxClient(settings)
+store = Store(client, settings)
+scheduler = Scheduler(client, store)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    scheduler.start()  # first refresh starts right away, in the background
+    yield
+    scheduler.stop()
+
+
+app = FastAPI(title="Omnivox API (unofficial, read-only)", lifespan=lifespan)
+_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
+
+
+def require_key(key: str | None = Security(_key_header)) -> None:
+    if not key or not secrets.compare_digest(key, settings.api_key):
+        raise HTTPException(status_code=401, detail="Missing or wrong X-API-Key header")
+
+
+def _iso(ts: float | None) -> str | None:
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat() if ts else None
+
+
+@app.get("/health", dependencies=[Depends(require_key)])
+def health():
+    return {
+        "logged_in": client.logged_in,
+        "last_refresh": _iso(scheduler.last_refresh),
+        "next_refresh": _iso(scheduler.next_refresh) if not scheduler.paused_until else None,
+        "last_keepalive": _iso(scheduler.last_keepalive),
+        "last_successful_request": _iso(client.last_ok),
+        "paused_until": _iso(scheduler.paused_until),
+        "error": client.last_error,
+        "two_factor_mode": settings.two_factor,
+        "data": {
+            ds.name: {"updated_at": _iso(ds.updated), "error": ds.error, "loaded": ds.data is not None}
+            for ds in store.datasets()
+        },
+    }
+
+
+def _stored(ds):
+    """Stored copy of a dataset, or a clear 503 if nothing is loaded yet."""
+    try:
+        return ds.get()
+    except NotReady as e:
+        raise HTTPException(503, detail=str(e))
+
+
+def _meta(ds) -> dict:
+    # stale data is still served; "error" says why it couldn't be refreshed
+    return {"updated_at": _iso(ds.updated), "error": ds.error}
+
+
+DEFAULT_EVENT_CATEGORIES = "LEA,EXAMEN,COURS,CALSCOLAIRE,RENDEZVOUS"
+
+
+@app.get("/events", dependencies=[Depends(require_key)])
+def events(
+    days: int = 60,
+    categories: str = DEFAULT_EVENT_CATEGORIES,
+    include_past: bool = False,
+):
+    """Upcoming events. categories: comma list of LEA, EXAMEN, COURS,
+    CALSCOLAIRE, RENDEZVOUS, COMMUNAUTE, or ALL."""
+    from datetime import date, timedelta
+
+    evs = _stored(store.events)
+    wanted = {c.strip().upper() for c in categories.split(",") if c.strip()}
+    today = date.today().isoformat()
+    until = (date.today() + timedelta(days=days)).isoformat()
+    out = [
+        e for e in evs
+        if ("ALL" in wanted or e["category"] in wanted)
+        and e["date"] <= until
+        and (include_past or ((e["end_date"] or e["date"]) >= today and not e["past"]))
+    ]
+    return {**_meta(store.events), "count": len(out), "events": out}
+
+
+@app.get("/grades", dependencies=[Depends(require_key)])
+def grades(course: str | None = None, summary_only: bool = False):
+    """Grades per course. course: filter by course code or part of its name."""
+    data = _stored(store.grades)
+    if course:
+        q = course.lower()
+        data = [c for c in data if q in (c["course_code"] or "").lower() or q in c["course"].lower()]
+    if summary_only:
+        data = [{k: v for k, v in c.items() if k not in ("categories", "evaluations")} for c in data]
+    return {**_meta(store.grades), "count": len(data), "courses": data}
+
+
+@app.get("/mio", dependencies=[Depends(require_key)])
+def mio(limit: int = 50, unread_only: bool = False):
+    msgs = _stored(store.mio)
+    if unread_only:
+        msgs = [m for m in msgs if m["unread"]]
+    return {**_meta(store.mio), "count": len(msgs[:limit]), "messages": msgs[:limit]}
+
+
+@app.get("/mio/{msg_id}", dependencies=[Depends(require_key)])
+def mio_message(msg_id: str):
+    try:
+        return store.mio_message(msg_id)
+    except NotFound as e:
+        raise HTTPException(404, detail=str(e))
+    except UnreadMessageRefused as e:
+        raise HTTPException(409, detail=str(e))
+    except NotReady as e:
+        raise HTTPException(503, detail=str(e))
+    except Exception as e:  # session expired, page changed, network
+        raise HTTPException(502, detail=describe(e))
+
+
+if __name__ == "__main__":
+    # Always localhost only.
+    uvicorn.run(app, host="127.0.0.1", port=settings.port)

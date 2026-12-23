@@ -1,0 +1,152 @@
+# omnivox-api (unofficial, read-only)
+
+A small self-hosted FastAPI server that logs into **your own** Omnivox account
+and returns Léa grades/events and MIO messages as JSON.
+
+> **Unofficial. Use at your own risk.** Not affiliated with Skytech/Omnivox or
+> any college. It only reads pages you can already see; it never sends, deletes,
+> replies to or marks MIO messages. Each person runs their own copy with their
+> own login. Automated access may be against your college's rules: check first.
+
+## Setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+playwright install chromium
+cp .env.example .env      # then edit .env
+```
+
+In `.env` set `OMNIVOX_URL`, `API_KEY` and `TWO_FACTOR`. If `TWO_FACTOR=false`
+also set `OMNIVOX_STUDENT_ID` and `OMNIVOX_PASSWORD`.
+
+## First login
+
+- **2-step verification on** (`TWO_FACTOR=true`): `python login.py`
+  A browser opens; log in, enter the code, tick "remember this device".
+  Cookies are saved to `session.json` (git-ignored, mode 600).
+- **2-step only on new devices** (common: a code is only asked on unknown devices): run `python login.py` once and tick "remember this device", then set `TWO_FACTOR=false` so the server can log back in by itself.
+- **2-step off** (`TWO_FACTOR=false`): `python login.py --auto` (optional; the
+  server also logs in by itself when needed).
+
+Check a saved session at any time: `python login.py --check`
+
+## Run
+
+```bash
+python main.py            # listens on http://127.0.0.1:8000 only
+```
+
+On startup the server loads MIO, events and grades in the background (about 40 s).
+Until then the endpoints answer `503 ... first refresh still running`.
+
+### Run in the background (Linux, systemd user service)
+
+Save as `~/.config/systemd/user/omnivox-api.service` (adjust the path):
+
+```ini
+[Unit]
+Description=Omnivox API (unofficial, read-only, localhost only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/Projects/omnivox-api
+ExecStart=%h/Projects/omnivox-api/.venv/bin/python main.py
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now omnivox-api     # start now and at every login
+systemctl --user status omnivox-api
+journalctl --user -u omnivox-api -f           # logs
+systemctl --user restart omnivox-api          # after editing .env or the code
+systemctl --user disable --now omnivox-api    # stop and remove from startup
+```
+
+## How it talks to Omnivox
+
+- **Background refresh every ~10 min** (with a little randomness): MIO list,
+  the home-page calendar and Léa grades. Endpoints only return the stored copy,
+  instantly. If a refresh fails, the last good copy is still served and the
+  response's `"error"` field says why.
+- **Keep-alive**: if nothing touched Omnivox for 7 min, it loads the home page.
+- **One request at a time**, with a random 1.5–4 s pause between requests.
+- Grades: a course page is only re-read when its summary changes, or every 6 h.
+- `/mio/{id}` is the only call that may contact Omnivox: the first time an
+  (already read) message is opened. Its body is then kept in memory.
+- **Session expired**: with `TWO_FACTOR=false` it logs back in by itself
+  (re-using the "remembered device"). If that fails, refreshes pause (30 min,
+  growing to 4 h) instead of retrying logins; run `python login.py` and it
+  resumes within seconds, no restart needed. `/health` shows the state.
+
+## Example calls
+
+```bash
+curl -H "X-API-Key: $API_KEY" http://127.0.0.1:8000/health   # login state, last/next refresh, errors
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/mio?limit=10"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/mio?unread_only=true"
+curl -H "X-API-Key: $API_KEY" http://127.0.0.1:8000/mio/MESSAGE_ID
+
+# Upcoming events (default: next 60 days, without "Communauté" posts)
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/events"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/events?categories=LEA,EXAMEN&days=120"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/events?categories=ALL&include_past=true"
+
+# Grades per course, with every evaluation, its class average and comments
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades?summary_only=true"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades?course=201-SN3"
+```
+
+Event categories: `LEA` (type `assignment`, `evaluation`, `class_event`),
+`EXAMEN`, `COURS`, `CALSCOLAIRE`, `RENDEZVOUS`, `COMMUNAUTE`. Course status in
+`/grades`: `in_progress`, `final` (final grade sent) or `no_grades`; an
+evaluation not graded yet has `"mark": null`. Each evaluation also has
+`comment` (teacher, text), `bonus` (Léa bonus line) and `notes` (any other
+line under it).
+
+`/mio/{id}` returns **409** for an unread message: **opening a message marks it
+read on Omnivox** (tested), so the API refuses unless you set `MIO_ALLOW_OPEN_UNREAD=true`.
+
+Errors: `503` session expired (run `python login.py`), `502` a page changed and
+couldn't be parsed (fix the matching file in `omnivox/parsers/`), `504` Omnivox
+unreachable.
+
+
+## Where to fix things when Omnivox changes
+
+Each page is parsed in its own file: `omnivox/parsers/mio.py`,
+`omnivox/parsers/events.py` (calendar on the Omnivox home page),
+`omnivox/parsers/grades.py` (Léa). Page addresses and link texts are in `.env`
+(see `.env.example`).
+
+## Other colleges and English-language Omnivox
+
+Only tested at one French-language college so far.
+Everything college-specific is in `.env`:
+
+- **Addresses**: `OMNIVOX_URL`, page paths (`OMNIVOX_*_PATH`).
+- **Texts the grades parser reads** (`LABEL_*`, see `.env.example`): each
+  accepts several alternatives separated by `|`. Defaults contain English
+  guesses **and** the French text, so French accounts work as-is; the English
+  texts are untested. If `/grades` returns 502 "no link named ..." or a field
+  is `null` on an English account, copy the exact text from the Léa page into
+  the matching `LABEL_*` setting and restart.
+- MIO and events use page structure and codes, not wording, so they should not
+  depend on language. `/events` needs the calendar block on the Omnivox home
+  page; colleges that don't show it will get a 502 for `/events`.
+
+## Never commit
+
+`.env`, `session.json` and any saved `.html` are in `.gitignore`. Don't add real
+pages with your name, grades or messages to the repo.
