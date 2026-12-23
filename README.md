@@ -130,6 +130,29 @@ Each page is parsed in its own file: `omnivox/parsers/mio.py`,
 `omnivox/parsers/grades.py` (Léa). Page addresses and link texts are in `.env`
 (see `.env.example`).
 
+## Known limitations
+
+- **Barely tested**: one French-language college, one account, Python 3.15 on
+  Linux. English page texts are untested guesses. No automated tests.
+- **Unread MIO messages can't be opened**: opening one marks it read on
+  Omnivox, so `/mio/{id}` refuses; you only get the list preview until you
+  read it on Omnivox.
+- **MIO**: inbox only, latest 50 messages; attachments are flagged, not
+  downloaded.
+- **Events** come only from the calendar on the Omnivox home page: if your
+  college doesn't show it, `/events` won't work.
+- **Grades**: current semester only; evaluation dates are text without a year.
+- **Re-login needs a "remembered device"**: if Omnivox forgets it (password
+  change, cookie expiry), run `python login.py` again.
+- **Secrets in plain text**: password in `.env`, cookies in `session.json`
+  (readable only by your user, not encrypted).
+- **Memory only**: data is lost on restart (about 40 s without data); no
+  history and no notifications for new grades or messages.
+- **Always refreshing**: ~150 requests/day even when unused. Delays keep it
+  gentle, but there's no guarantee Omnivox won't notice.
+- **Breaks when Omnivox changes a page**: the endpoint keeps serving the last
+  good copy with an error until the matching parser is fixed.
+
 ## Other colleges and English-language Omnivox
 
 Only tested at one French-language college so far.
