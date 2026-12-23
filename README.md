@@ -150,3 +150,8 @@ Everything college-specific is in `.env`:
 
 `.env`, `session.json` and any saved `.html` are in `.gitignore`. Don't add real
 pages with your name, grades or messages to the repo.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Provided as is, without warranty; you are
+responsible for how you use it with your own account.
