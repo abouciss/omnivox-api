@@ -7,12 +7,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 import uvicorn
-from fastapi import Depends, FastAPI, HTTPException, Security
+from fastapi import Depends, FastAPI, HTTPException, Response, Security
 from fastapi.security import APIKeyHeader
 
 from omnivox.client import OmnivoxClient
 from omnivox.config import load_settings
-from omnivox.data import NotFound, NotReady, Store, UnreadMessageRefused, describe
+from omnivox.data import NotAllowed, NotFound, NotReady, Store, UnreadMessageRefused, describe
 from omnivox.scheduler import Scheduler
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -112,6 +112,42 @@ def grades(course: str | None = None, summary_only: bool = False):
     if summary_only:
         data = [{k: v for k, v in c.items() if k not in ("categories", "evaluations")} for c in data]
     return {**_meta(store.grades), "count": len(data), "courses": data}
+
+
+@app.get("/documents", dependencies=[Depends(require_key)])
+def documents(course: str | None = None, new_only: bool = False, summary_only: bool = False):
+    """Léa documents per course. course: code or part of the name.
+    new_only: only documents you haven't downloaded yet."""
+    data = _stored(store.documents)
+    if course:
+        q = course.lower()
+        data = [c for c in data if q in (c["course_code"] or "").lower() or q in c["course"].lower()]
+    if new_only:
+        data = [{**c, "documents": [d for d in c["documents"] if d["new"]]} for c in data]
+        data = [c for c in data if c["documents"]]
+    if summary_only:
+        data = [{k: v for k, v in c.items() if k != "documents"} for c in data]
+    return {**_meta(store.documents), "count": len(data), "courses": data}
+
+
+@app.get("/documents/{doc_id}/download", dependencies=[Depends(require_key)])
+def document_download(doc_id: str):
+    """Download a Léa document (fetched from Omnivox when you ask)."""
+    from urllib.parse import quote
+
+    try:
+        content, ctype, name = store.download_document(doc_id)
+    except NotFound as e:
+        raise HTTPException(404, detail=str(e))
+    except NotAllowed as e:
+        raise HTTPException(409, detail=str(e))
+    except NotReady as e:
+        raise HTTPException(503, detail=str(e))
+    except Exception as e:  # session expired, page changed, network
+        raise HTTPException(502, detail=describe(e))
+    ascii_name = name.encode("ascii", "replace").decode().replace('"', "")
+    return Response(content, media_type=ctype, headers={
+        "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"})
 
 
 @app.get("/exams", dependencies=[Depends(require_key)])

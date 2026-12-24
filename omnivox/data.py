@@ -19,6 +19,7 @@ from .client import OmnivoxClient, SessionExpired
 from .config import Settings
 from .parsers import ParseError
 from .parsers.cancellations import parse_cancellations
+from .parsers.documents import DOC_ID, parse_course_documents, parse_documents_summary
 from .parsers.events import parse_events
 from .parsers.exams import parse_exams
 from .parsers.grades import find_link, parse_course_grades, parse_grades_summary
@@ -39,6 +40,10 @@ class UnreadMessageRefused(Exception):
 
 class NotFound(Exception):
     pass
+
+
+class NotAllowed(Exception):
+    """The request would change something on Omnivox that the settings forbid."""
 
 
 class NotReady(Exception):
@@ -78,11 +83,13 @@ class Store:
         self.schedule = Dataset("schedule")
         self.cancellations = Dataset("cancellations")
         self.exams = Dataset("exams")
+        self.documents = Dataset("documents")
+        self._docs_cache: dict[tuple, dict] = {}
         self._bodies: dict[str, dict] = {}   # message id -> parsed message
         self._course_cache: dict[str, dict] = {}
 
     def datasets(self) -> list[Dataset]:
-        return [self.mio, self.events, self.grades, self.schedule, self.exams, self.cancellations]
+        return [self.mio, self.events, self.grades, self.schedule, self.exams, self.cancellations, self.documents]
 
     def _run(self, ds: Dataset, fetch) -> None:
         """Refresh one dataset; on failure keep the old copy and record the error.
@@ -131,6 +138,68 @@ class Store:
                 "evaluations": detail["evaluations"] if detail else [],
             })
         return out
+
+    # ----- Léa documents -----
+    def refresh_documents(self) -> None:
+        self._run(self.documents, self._fetch_documents)
+
+    def _documents_summary(self):
+        lea = self.c.get(self.s.lea_path)
+        summary = self.c.get(urljoin(lea.url, find_link(lea.text, self.s.labels.documents_link)))
+        return summary, parse_documents_summary(summary.text)
+
+    @staticmethod
+    def _public(doc: dict) -> dict:
+        return {k: v for k, v in doc.items() if not k.startswith("_")}
+
+    def _fetch_documents(self) -> list[dict]:
+        summary, courses = self._documents_summary()
+        out = []
+        for course in courses:
+            href = course.pop("_href")
+            key = (course["course_code"], course["group"])
+            sig = (course["document_count"], tuple(course["latest"]), course["has_new"])
+            old = self._docs_cache.get(key)
+            if old and old["sig"] == sig and time.time() - old["at"] < COURSE_DETAIL_MAX_AGE:
+                docs = old["docs"]
+            elif course["document_count"] == 0:
+                docs = []
+            else:
+                docs = [self._public(d) for d in parse_course_documents(self.c.get(urljoin(summary.url, href)).text)]
+                self._docs_cache[key] = {"sig": sig, "at": time.time(), "docs": docs}
+            out.append({**course, "new_count": sum(d["new"] for d in docs), "documents": docs})
+        return out
+
+    def download_document(self, doc_id: str) -> tuple[bytes, str, str]:
+        """Download one Léa document: (content, content type, file name)."""
+        if not DOC_ID.match(doc_id):
+            raise NotFound("Not a Léa document id")
+        course = next((c for c in self.documents.get() for d in c["documents"] if d["id"] == doc_id), None)
+        if course is None:
+            raise NotFound("Document not in your latest Léa documents list")
+        doc = next(d for d in course["documents"] if d["id"] == doc_id)
+        if doc["kind"] != "file":
+            raise NotFound("This item is a video: it can only be watched on Léa")
+        if doc["new"] and not self.s.lea_allow_download_new:
+            raise NotAllowed("This document is new: downloading it removes its 'new' star on Omnivox. "
+                             "Open it on Léa first, or set LEA_ALLOW_DOWNLOAD_NEW=true.")
+        # Léa links hold per-session tokens, so walk to the course page again
+        summary, courses = self._documents_summary()
+        row = next((c for c in courses if (c["course_code"], c["group"]) == (course["course_code"], course["group"])), None)
+        if row is None:
+            raise NotFound("Course no longer listed in Léa documents")
+        listing = self.c.get(urljoin(summary.url, row["_href"]))
+        live = next((d for d in parse_course_documents(listing.text) if d["id"] == doc_id), None)
+        if live is None or not live["_href"]:
+            raise NotFound("Document no longer available on Léa")
+        r = self.c.get(urljoin(listing.url, live["_href"]))
+        if "text/html" in (r.headers.get("content-type") or ""):
+            raise ParseError("Léa returned a web page instead of the file")
+        m = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', r.headers.get("content-disposition") or "")
+        name = unquote(m.group(1)) if m else (doc["file_name"] or doc_id)
+        doc["new"] = False  # Omnivox now counts it as retrieved
+        course["new_count"] = sum(d["new"] for d in course["documents"])
+        return r.content, r.headers.get("content-type") or "application/octet-stream", name
 
     # ----- Exam schedule -----
     def exams_stale(self) -> bool:

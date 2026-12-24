@@ -26,6 +26,7 @@ class Labels:
     alternatives; a page label matches if it starts with any of them.
     English guesses first, then the French used by French-language Omnivox."""
     grades_link: tuple[str, ...]
+    documents_link: tuple[str, ...]
     current_grade: tuple[str, ...]
     final_grade_sent: tuple[str, ...]
     final_marker: tuple[str, ...]
@@ -42,6 +43,7 @@ def load_labels() -> Labels:
         grades_link=_alts("LABEL_GRADES_LINK", os.getenv(
             "LEA_GRADES_LINK_TEXT",  # older name, still honoured
             "Assessment grades|Evaluation grades|Assessment marks|Evaluation marks|Grades|Notes d'évaluation")),
+        documents_link=_alts("LABEL_DOCUMENTS_LINK", "Course documents|Distributed documents|Documents de cours"),
         current_grade=_alts("LABEL_CURRENT_GRADE", "Current grade|Current mark|Note actuelle"),
         final_grade_sent=_alts("LABEL_FINAL_GRADE_SENT",
                                "Final grade sent|Final grade transmitted|Final grade submitted|Final mark|Note finale transmise"),
@@ -82,6 +84,7 @@ class Settings:
     mio_message_path: str
     mio_allow_open_unread: bool
     mio_restore_unread: bool
+    lea_allow_download_new: bool
     mio_reread_path: str
     locale: str
     labels: Labels
@@ -156,6 +159,8 @@ def load_settings() -> Settings:
         # After opening an unread message, turn on its "À relire" marker so it
         # shows as unread again in Omnivox (the sender may still see it as read).
         mio_restore_unread=_bool("MIO_RESTORE_UNREAD", True),
+        # Downloading a new Léa document removes its "new" star on Omnivox.
+        lea_allow_download_new=_bool("LEA_ALLOW_DOWNLOAD_NEW", False),
         mio_reread_path=os.getenv(
             "OMNIVOX_MIO_REREAD_PATH",
             "/WebApplication/Module.MIOE/Commun/Message/SetEtatIndicateur.asmx/ChangeIndicateurARelire",

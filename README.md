@@ -84,7 +84,10 @@ systemctl --user disable --now omnivox-api    # stop and remove from startup
 - **Keep-alive**: if nothing touched Omnivox for 7 min, it loads the home page.
 - **One request at a time**, with a random 1.5–4 s pause between requests.
 - Grades: a course page is only re-read when its summary changes, or every 6 h.
-- Class and exam schedules: refreshed every 6 h (about 10 and 5 requests). Its pages use two
+- Class and exam schedules: refreshed every 6 h (about 10 and 5 requests).
+- Léa documents: 2 requests per refresh; a course's list is only re-read when
+  its summary changes (or every 6 h). The first refresh after a start reads
+  every course, so it takes a few minutes. Its pages use two
   forms that only choose what to show (semester, short printable format);
   they are sent as POST like in the browser and change nothing.
 - `/mio/{id}` is the only call that may contact Omnivox: the first time an
@@ -112,6 +115,11 @@ curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule?session=current&day=monday"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule?day=today"   # only courses running today
 
+# Léa documents per course, and downloading one
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/documents?summary_only=true"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/documents?course=201-SN1&new_only=true"
+curl -OJ -H "X-API-Key: $API_KEY" http://127.0.0.1:8000/documents/DOCUMENT_ID/download
+
 # Exam schedule (final exams): current semester + later ones once published
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/exams"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/exams?upcoming_only=true"
@@ -132,6 +140,16 @@ curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades?course=201-SN3"
 `start`, `end`, `room`, `kind` such as Théorie/Laboratoire) and `week`, every
 meeting sorted by day and time. `session`: `all` (default), `current`, `next` or
 a code; `day`: `monday`…`sunday` or `today`.
+
+`/documents` returns, per course (`course`, `course_code`, `group`,
+`document_count`, `new_count`, `latest`): `documents`, each with `id`,
+`category`, `title`, `description`, `available_since`, `kind` (`file` or
+`video`), `file_name`, `size` and `new` (not downloaded yet). Filters: `course`,
+`new_only`, `summary_only`. `/documents/{id}/download` fetches the file from
+Omnivox when you ask (videos can only be watched on Léa). **Downloading a new
+document removes its "new" star on Omnivox** (and teachers may see it as
+viewed), so new documents are refused with **409** unless you set
+`LEA_ALLOW_DOWNLOAD_NEW=true`.
 
 `/exams` returns, per semester (`code`, `name`, `current`, `available`,
 `message`): `exams` sorted by date, each with `date`, `start`, `end`, `room`,
@@ -174,7 +192,8 @@ unreachable.
 Each page is parsed in its own file: `omnivox/parsers/mio.py`,
 `omnivox/parsers/events.py` (calendar on the Omnivox home page),
 `omnivox/parsers/grades.py` (Léa), `omnivox/parsers/schedule.py` (class
-schedule), `omnivox/parsers/exams.py` (exam schedule),
+schedule), `omnivox/parsers/exams.py` (exam schedule), `omnivox/parsers/documents.py`
+(Léa documents),
 `omnivox/parsers/cancellations.py` (cancelled classes). Page addresses and link texts are in `.env`
 (see `.env.example`).
 
@@ -193,6 +212,8 @@ schedule), `omnivox/parsers/exams.py` (exam schedule),
 - **Schedule**: read from the "short" printable version (the weekly grid is an
   image). Only regular weekly classes: no one-off changes, cancellations or
   exams (see `/exams`); current and later semesters only.
+- **Documents**: new ones can't be downloaded without removing their star;
+  videos aren't downloadable; links to outside sites aren't listed.
 - **Exams**: only what Omnivox's "Horaire d'examens" lists (final exams);
   in-class tests and quizzes are in `/events` (Léa).
 - **Cancelled classes are untested with real data**: the parser was written
