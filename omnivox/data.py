@@ -7,10 +7,11 @@ already-read message is opened; its body is then kept).
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin
 
 import requests
 
@@ -19,11 +20,15 @@ from .config import Settings
 from .parsers import ParseError
 from .parsers.events import parse_events
 from .parsers.grades import find_link, parse_course_grades, parse_grades_summary
+from .parsers.schedule import (find_printable_link, parse_session_picker, parse_short_schedule,
+                               printable_form, unavailable_notice)
 from .parsers.mio import MESSAGE_ID, parse_mio_list, parse_mio_message
 
 log = logging.getLogger("omnivox.data")
 
 COURSE_DETAIL_MAX_AGE = 6 * 3600  # re-read unchanged course pages this often
+SCHEDULE_MAX_AGE = 6 * 3600       # schedules rarely change
+_JS_REDIRECT = re.compile(r"location\.replace\(decodeURIComponent\('([^']+)'\)\)")
 
 
 class UnreadMessageRefused(Exception):
@@ -68,11 +73,12 @@ class Store:
         self.mio = Dataset("mio")
         self.events = Dataset("events")
         self.grades = Dataset("grades")
+        self.schedule = Dataset("schedule")
         self._bodies: dict[str, dict] = {}   # message id -> parsed message
         self._course_cache: dict[str, dict] = {}
 
     def datasets(self) -> list[Dataset]:
-        return [self.mio, self.events, self.grades]
+        return [self.mio, self.events, self.grades, self.schedule]
 
     def _run(self, ds: Dataset, fetch) -> None:
         """Refresh one dataset; on failure keep the old copy and record the error.
@@ -120,6 +126,45 @@ class Store:
                 "categories": detail["categories"] if detail else [],
                 "evaluations": detail["evaluations"] if detail else [],
             })
+        return out
+
+    # ----- Class schedule -----
+    def schedule_stale(self) -> bool:
+        return self.schedule.updated is None or time.time() - self.schedule.updated > SCHEDULE_MAX_AGE
+
+    def refresh_schedule(self) -> None:
+        self._run(self.schedule, self._fetch_schedule)
+
+    def _follow_js(self, r):
+        """The student portal redirects with JavaScript; follow it (max 5 hops)."""
+        for _ in range(5):
+            m = _JS_REDIRECT.search(r.text)
+            if not m:
+                return r
+            r = self.c.get(urljoin(r.url, unquote(m.group(1))))
+        return r
+
+    def _fetch_schedule(self) -> list[dict]:
+        picker = self._follow_js(self.c.get(self.s.schedule_path))
+        action, sessions = parse_session_picker(picker.text)
+        action = urljoin(picker.url, action)
+        current = next((i for i, x in enumerate(sessions) if x["selected"]), len(sessions) - 1)
+        out = []
+        for sess in sessions[current:]:  # the current semester and any later one
+            entry = {"code": sess["code"], "name": sess["name"], "current": sess["selected"],
+                     "available": False, "message": None, "courses": [], "week": []}
+            view = self._follow_js(self.c.post_form(action, {"AnSession": sess["code"],
+                                                             "Confirm": "Consulter mon horaire"}))
+            notice = unavailable_notice(view.text)
+            if notice:
+                entry["message"] = notice
+                out.append(entry)
+                continue
+            printable = self.c.get(urljoin(view.url, find_printable_link(view.text)))
+            form_action, data = printable_form(printable.text)
+            short = self._follow_js(self.c.post_form(urljoin(printable.url, form_action), data))
+            entry.update(available=True, **parse_short_schedule(short.text, sess["code"]))
+            out.append(entry)
         return out
 
     # ----- MIO message (on demand, read messages only, cached) -----

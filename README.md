@@ -84,6 +84,9 @@ systemctl --user disable --now omnivox-api    # stop and remove from startup
 - **Keep-alive**: if nothing touched Omnivox for 7 min, it loads the home page.
 - **One request at a time**, with a random 1.5–4 s pause between requests.
 - Grades: a course page is only re-read when its summary changes, or every 6 h.
+- Class schedule: refreshed every 6 h (about 10 requests). Its pages use two
+  forms that only choose what to show (semester, short printable format);
+  they are sent as POST like in the browser and change nothing.
 - `/mio/{id}` is the only call that may contact Omnivox: the first time an
   (already read) message is opened. Its body is then kept in memory.
 - **Session expired**: with `TWO_FACTOR=false` it logs back in by itself
@@ -104,11 +107,23 @@ curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/events"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/events?categories=LEA,EXAMEN&days=120"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/events?categories=ALL&include_past=true"
 
+# Class schedule: current semester + next one once published
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule?session=current&day=monday"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule?day=today"   # only courses running today
+
 # Grades per course, with every evaluation, its class average and comments
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades?summary_only=true"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades?course=201-SN3"
 ```
+
+`/schedule` returns, per semester (`code` like `20263`, `name`, `current`,
+`available`, `message` when Omnivox says it isn't published yet): `courses`
+(title, code, group, teacher, start/end dates, weekly `meetings` with `day`,
+`start`, `end`, `room`, `kind` such as Théorie/Laboratoire) and `week`, every
+meeting sorted by day and time. `session`: `all` (default), `current`, `next` or
+a code; `day`: `monday`…`sunday` or `today`.
 
 Event categories: `LEA` (type `assignment`, `evaluation`, `class_event`),
 `EXAMEN`, `COURS`, `CALSCOLAIRE`, `RENDEZVOUS`, `COMMUNAUTE`. Course status in
@@ -138,7 +153,8 @@ unreachable.
 
 Each page is parsed in its own file: `omnivox/parsers/mio.py`,
 `omnivox/parsers/events.py` (calendar on the Omnivox home page),
-`omnivox/parsers/grades.py` (Léa). Page addresses and link texts are in `.env`
+`omnivox/parsers/grades.py` (Léa), `omnivox/parsers/schedule.py` (class
+schedule). Page addresses and link texts are in `.env`
 (see `.env.example`).
 
 ## Known limitations
@@ -153,6 +169,9 @@ Each page is parsed in its own file: `omnivox/parsers/mio.py`,
 - **Events** come only from the calendar on the Omnivox home page: if your
   college doesn't show it, `/events` won't work.
 - **Grades**: current semester only; evaluation dates are text without a year.
+- **Schedule**: read from the "short" printable version (the weekly grid is an
+  image). Only regular weekly classes: no one-off changes, cancellations or
+  exams (see `/events`); current and later semesters only.
 - **Re-login needs a "remembered device"**: if Omnivox forgets it (password
   change, cookie expiry), run `python login.py` again.
 - **Secrets in plain text**: password in `.env`, cookies in `session.json`

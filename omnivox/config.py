@@ -73,6 +73,7 @@ class Settings:
     delay_max: float
     session_file: Path
     events_path: str
+    schedule_path: str
     lea_path: str
     mio_list_path: str
     mio_message_path: str
@@ -123,6 +124,10 @@ def load_settings() -> Settings:
         delay_max=float(os.getenv("REQUEST_DELAY_MAX", "4.0")),
         session_file=session_file,
         events_path=os.getenv("OMNIVOX_EVENTS_PATH", "/intr/"),
+        schedule_path=os.getenv(
+            "OMNIVOX_SCHEDULE_PATH",
+            "/intr/Module/ServicesExterne/Skytech.aspx?IdServiceSkytech=Skytech_Omnivox&lk=%2festd%2fhrre%2fHoraire.ovx&IdService=HOR",
+        ),
         lea_path=os.getenv(
             "OMNIVOX_LEA_PATH",
             "/intr/Module/ServicesExterne/Skytech.aspx?IdServiceSkytech=Skytech_Omnivox&lk=%2festd%2fcvie&IdService=CVIE",

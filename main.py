@@ -114,6 +114,31 @@ def grades(course: str | None = None, summary_only: bool = False):
     return {**_meta(store.grades), "count": len(data), "courses": data}
 
 
+@app.get("/schedule", dependencies=[Depends(require_key)])
+def schedule(session: str = "all", day: str | None = None):
+    """Class schedule. session: all (current + later), current, next, or a code
+    like 20271. day: monday..sunday or today, to get only that day's classes."""
+    from datetime import date
+
+    sessions = _stored(store.schedule)
+    if session == "current":
+        sessions = [x for x in sessions if x["current"]]
+    elif session == "next":
+        sessions = [x for x in sessions if not x["current"]][:1]
+    elif session != "all":
+        sessions = [x for x in sessions if x["code"] == session]
+    if day:
+        wanted, today = day.lower(), date.today().isoformat()
+        only_running = wanted == "today"  # today: only courses running today
+        if only_running:
+            wanted = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"][date.today().weekday()]
+        sessions = [{**x, "week": [
+            m for m in x["week"] if m["day"] == wanted and (
+                not only_running or ((m["start_date"] or "") <= today <= (m["end_date"] or "9999")))
+        ]} for x in sessions]
+    return {**_meta(store.schedule), "count": len(sessions), "sessions": sessions}
+
+
 @app.get("/mio", dependencies=[Depends(require_key)])
 def mio(limit: int = 50, unread_only: bool = False):
     msgs = _stored(store.mio)

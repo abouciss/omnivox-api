@@ -1,7 +1,9 @@
 """The single, throttled HTTP client used to talk to Omnivox.
 
-- GET for reading. The only POST (post_form) is used for one thing: putting
-  the MIO "À relire" marker back on a message the API opened (see data.py).
+- GET for reading. post_form is used for:
+    * the class schedule's view forms (pick a semester, pick the short
+      printable format): they only choose what to display;
+    * putting the MIO "À relire" marker back on a message the API opened.
   Nothing here can send, delete or reply.
 - One request at a time (a lock) with a random pause between requests.
 - Detects a redirect to the login page and re-logs in (no 2-step) or raises.

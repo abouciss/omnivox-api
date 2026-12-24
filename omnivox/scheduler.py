@@ -63,7 +63,10 @@ class Scheduler:
         log.info("Refreshing MIO, events, grades")
         try:
             # events first: it loads the home page, which also keeps the session alive
-            for refresh in (self.store.refresh_events, self.store.refresh_mio, self.store.refresh_grades):
+            jobs = [self.store.refresh_events, self.store.refresh_mio, self.store.refresh_grades]
+            if self.store.schedule_stale():  # class schedule: every ~6 h only
+                jobs.append(self.store.refresh_schedule)
+            for refresh in jobs:
                 if self._stop.is_set():
                     return
                 refresh()
