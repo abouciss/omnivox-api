@@ -131,14 +131,41 @@ class Store:
         summary = next((m for m in self.mio.get() if m["id"] == msg_id), None)
         if summary is None:
             raise NotFound("Message not in your latest MIO list")
-        if summary["unread"] and not self.s.mio_allow_open_unread:
+        was_unread = summary["unread"]
+        if was_unread and not self.s.mio_allow_open_unread:
             raise UnreadMessageRefused(
                 "This message is unread; opening it marks it read on Omnivox. "
                 "Read it on Omnivox first, or set MIO_ALLOW_OPEN_UNREAD=true."
             )
         html = self.c.get(self.s.mio_message_path.format(id=msg_id)).text
         msg = {"id": msg_id, **parse_mio_message(html), "attachments_on_omnivox": summary["has_attachment"]}
-        if summary["unread"]:
-            summary["unread"] = False  # it is now read on Omnivox
+        if was_unread:
+            msg["shown_as_unread_again"] = self._restore_unread(msg_id) if self.s.mio_restore_unread else False
+            summary["unread"] = msg["shown_as_unread_again"]
+            summary["marked_to_reread"] = msg["shown_as_unread_again"]
         self._bodies[msg_id] = msg
         return msg
+
+    def _list_row(self, msg_id: str) -> dict | None:
+        rows = parse_mio_list(self.c.get(self.s.mio_list_path).text)
+        self.mio.data, self.mio.updated = rows, time.time()
+        return next((m for m in rows if m["id"] == msg_id), None)
+
+    def _restore_unread(self, msg_id: str) -> bool:
+        """After opening an unread message, make Omnivox show it as unread again
+        by turning on its "À relire" marker. The marker is a toggle, so check the
+        state first and confirm it afterwards. Returns True if it shows as unread."""
+        try:
+            row = self._list_row(msg_id)
+            if row is None:
+                return False
+            if row["unread"]:          # still shown as unread (nothing to do)
+                return True
+            r = self.c.post_form(self.s.mio_reread_path,
+                                 {"oidMessage": msg_id[:36], "mioEnvoi": "false"})
+            log.info("Set 'À relire' on an opened message (answer: %s)", "true" if "true" in r.text.lower() else "?")
+            row = self._list_row(msg_id)
+            return bool(row and row["unread"])
+        except Exception as e:  # noqa: BLE001 - the message itself was read fine
+            log.warning("Could not mark message as unread again: %s", describe(e))
+            return False

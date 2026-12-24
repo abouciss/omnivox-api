@@ -1,11 +1,13 @@
-# omnivox-api (unofficial, read-only)
+# omnivox-api (unofficial, read-only by design)
 
 A small self-hosted FastAPI server that logs into **your own** Omnivox account
 and returns Léa grades/events and MIO messages as JSON.
 
 > **Unofficial. Use at your own risk.** Not affiliated with Skytech/Omnivox or
-> any college. It only reads pages you can already see; it never sends, deletes,
-> replies to or marks MIO messages. Each person runs their own copy with their
+> any college. It only reads pages you can already see; it never sends, deletes
+> or replies to MIO messages. The one thing it can change: if you allow opening
+> unread messages, it puts their "À relire" marker back on (see MIO below).
+> Each person runs their own copy with their
 > own login. Automated access may be against your college's rules: check first.
 
 ## Setup
@@ -115,8 +117,17 @@ evaluation not graded yet has `"mark": null`. Each evaluation also has
 `comment` (teacher, text), `bonus` (Léa bonus line) and `notes` (any other
 line under it).
 
-`/mio/{id}` returns **409** for an unread message: **opening a message marks it
-read on Omnivox** (tested), so the API refuses unless you set `MIO_ALLOW_OPEN_UNREAD=true`.
+**Unread MIO messages.** Opening a message marks it read on Omnivox (tested).
+By default `/mio/{id}` refuses unread messages with **409**. With
+`MIO_ALLOW_OPEN_UNREAD=true` it opens them, and with `MIO_RESTORE_UNREAD=true`
+(the default) it then turns on Omnivox's **"À relire"** marker, so the message
+shows as unread again in Omnivox (bold, counted in "Réception"). The response
+then has `"shown_as_unread_again": true`; the list shows `marked_to_reread`.
+
+Caveats: Omnivox has no real "mark as unread"; "À relire" only makes a read
+message look unread. The message still counts as read on Omnivox's side, so
+**its sender may see that you read it**. This is the only request the API
+sends that changes anything (a POST to `SetEtatIndicateur.asmx`).
 
 Errors: `503` session expired (run `python login.py`), `502` a page changed and
 couldn't be parsed (fix the matching file in `omnivox/parsers/`), `504` Omnivox
@@ -134,9 +145,9 @@ Each page is parsed in its own file: `omnivox/parsers/mio.py`,
 
 - **Barely tested**: one French-language college, one account, Python 3.15 on
   Linux. English page texts are untested guesses. No automated tests.
-- **Unread MIO messages can't be opened**: opening one marks it read on
-  Omnivox, so `/mio/{id}` refuses; you only get the list preview until you
-  read it on Omnivox.
+- **Unread MIO messages**: opening one marks it read. Either the API refuses
+  (default), or it opens it and puts the "À relire" marker on so it looks
+  unread again, but the sender may still see it as read.
 - **MIO**: inbox only, latest 50 messages; attachments are flagged, not
   downloaded.
 - **Events** come only from the calendar on the Omnivox home page: if your

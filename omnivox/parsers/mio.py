@@ -57,6 +57,8 @@ def parse_mio_list(html: str) -> list[dict]:
             "preview": _text(title),
             "has_attachment": tr.find("td", class_="fileSize") is not None,
             "flagged": tr.find(class_="drapeaux-on") is not None,
+            # "À relire" marker: Omnivox's way to show a read message as unread
+            "marked_to_reread": tr.find(class_="pastille-relire-on") is not None,
         })
     if not messages and "lstMIO" in html and "tr1" in html:
         raise ParseError("MIO list: rows present but none could be parsed")

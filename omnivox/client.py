@@ -1,6 +1,8 @@
-"""The single, throttled, read-only HTTP client used to talk to Omnivox.
+"""The single, throttled HTTP client used to talk to Omnivox.
 
-- Only GET requests are exposed. Nothing here can send, delete or reply.
+- GET for reading. The only POST (post_form) is used for one thing: putting
+  the MIO "À relire" marker back on a message the API opened (see data.py).
+  Nothing here can send, delete or reply.
 - One request at a time (a lock) with a random pause between requests.
 - Detects a redirect to the login page and re-logs in (no 2-step) or raises.
 """
@@ -84,6 +86,29 @@ class OmnivoxClient:
             self._last_request = time.time()
         r.raise_for_status()
         return r
+
+    def _raw_post(self, url: str, data: dict) -> requests.Response:
+        self._polite_wait()
+        try:
+            r = self._http.post(url, data=data, timeout=30, allow_redirects=True,
+                                headers={"X-Requested-With": "XMLHttpRequest"})
+        finally:
+            self._last_request = time.time()
+        r.raise_for_status()
+        return r
+
+    def post_form(self, path: str, data: dict) -> requests.Response:
+        """POST a small form (same lock, delay and login handling as get)."""
+        url = self.s.url(path)
+        with self._lock:
+            r = self._raw_post(url, data)
+            if auth.is_login_url(r.url, self.s):
+                self._relogin()
+                r = self._raw_post(url, data)
+                if auth.is_login_url(r.url, self.s):
+                    raise SessionExpired("Still on the login page after re-login.")
+            self.logged_in, self.last_ok = True, time.time()
+            return r
 
     def _relogin(self) -> None:
         if self.s.two_factor:

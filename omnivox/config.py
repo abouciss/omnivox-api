@@ -77,6 +77,8 @@ class Settings:
     mio_list_path: str
     mio_message_path: str
     mio_allow_open_unread: bool
+    mio_restore_unread: bool
+    mio_reread_path: str
     locale: str
     labels: Labels
 
@@ -132,8 +134,15 @@ def load_settings() -> Settings:
         mio_message_path=os.getenv(
             "OMNIVOX_MIO_MESSAGE_PATH", "/WebApplication/Module.MIOE/Commun/Message/MioDetail.aspx?m={id}"
         ),
-        # Opening an unread message may mark it read on Omnivox; refused unless true.
+        # Opening an unread message marks it read on Omnivox; refused unless true.
         mio_allow_open_unread=_bool("MIO_ALLOW_OPEN_UNREAD", False),
+        # After opening an unread message, turn on its "À relire" marker so it
+        # shows as unread again in Omnivox (the sender may still see it as read).
+        mio_restore_unread=_bool("MIO_RESTORE_UNREAD", True),
+        mio_reread_path=os.getenv(
+            "OMNIVOX_MIO_REREAD_PATH",
+            "/WebApplication/Module.MIOE/Commun/Message/SetEtatIndicateur.asmx/ChangeIndicateurARelire",
+        ),
         # Language the browser asks for. Omnivox mostly uses your account's
         # language; this only matters where it doesn't.
         locale=os.getenv("OMNIVOX_LOCALE", "fr-CA"),
