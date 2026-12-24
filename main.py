@@ -114,6 +114,25 @@ def grades(course: str | None = None, summary_only: bool = False):
     return {**_meta(store.grades), "count": len(data), "courses": data}
 
 
+@app.get("/exams", dependencies=[Depends(require_key)])
+def exams(session: str = "all", upcoming_only: bool = False):
+    """Exam schedule. session: all (current + later), current, next or a code
+    like 20271. upcoming_only: drop exams before today."""
+    from datetime import date
+
+    sessions = _stored(store.exams)
+    if session == "current":
+        sessions = [x for x in sessions if x["current"]]
+    elif session == "next":
+        sessions = [x for x in sessions if not x["current"]][:1]
+    elif session != "all":
+        sessions = [x for x in sessions if x["code"] == session]
+    if upcoming_only:
+        today = date.today().isoformat()
+        sessions = [{**x, "exams": [e for e in x["exams"] if (e["date"] or "9999") >= today]} for x in sessions]
+    return {**_meta(store.exams), "count": len(sessions), "sessions": sessions}
+
+
 @app.get("/cancellations", dependencies=[Depends(require_key)])
 def cancellations(mine_only: bool = True, include_past: bool = False):
     """Cancelled classes from Omnivox's "Cours annulés" page. mine_only: only

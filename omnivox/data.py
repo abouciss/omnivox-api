@@ -20,6 +20,7 @@ from .config import Settings
 from .parsers import ParseError
 from .parsers.cancellations import parse_cancellations
 from .parsers.events import parse_events
+from .parsers.exams import parse_exams
 from .parsers.grades import find_link, parse_course_grades, parse_grades_summary
 from .parsers.schedule import (find_printable_link, parse_session_picker, parse_short_schedule,
                                printable_form, unavailable_notice)
@@ -76,11 +77,12 @@ class Store:
         self.grades = Dataset("grades")
         self.schedule = Dataset("schedule")
         self.cancellations = Dataset("cancellations")
+        self.exams = Dataset("exams")
         self._bodies: dict[str, dict] = {}   # message id -> parsed message
         self._course_cache: dict[str, dict] = {}
 
     def datasets(self) -> list[Dataset]:
-        return [self.mio, self.events, self.grades, self.schedule, self.cancellations]
+        return [self.mio, self.events, self.grades, self.schedule, self.exams, self.cancellations]
 
     def _run(self, ds: Dataset, fetch) -> None:
         """Refresh one dataset; on failure keep the old copy and record the error.
@@ -128,6 +130,29 @@ class Store:
                 "categories": detail["categories"] if detail else [],
                 "evaluations": detail["evaluations"] if detail else [],
             })
+        return out
+
+    # ----- Exam schedule -----
+    def exams_stale(self) -> bool:
+        return self.exams.updated is None or time.time() - self.exams.updated > SCHEDULE_MAX_AGE
+
+    def refresh_exams(self) -> None:
+        self._run(self.exams, self._fetch_exams)
+
+    def _fetch_exams(self) -> list[dict]:
+        picker = self._follow_js(self.c.get(self.s.exams_path))
+        action, sessions = parse_session_picker(picker.text)
+        action = urljoin(picker.url, action)
+        confirm = re.search(r'name="Confirm"[^>]*value="([^"]*)"|value="([^"]*)"[^>]*name="Confirm"', picker.text)
+        confirm_value = next((g for g in (confirm.groups() if confirm else ()) if g), "")
+        current = next((i for i, x in enumerate(sessions) if x["selected"]), len(sessions) - 1)
+        out = []
+        for sess in sessions[current:]:  # the current semester and any later one
+            page = self._follow_js(self.c.post_form(action, {"AnSession": sess["code"], "Confirm": confirm_value}))
+            exams = parse_exams(page.text)
+            out.append({"code": sess["code"], "name": sess["name"], "current": sess["selected"],
+                        "available": bool(exams), "message": None if exams else unavailable_notice(page.text),
+                        "exams": exams})
         return out
 
     # ----- Cancelled classes -----

@@ -84,7 +84,7 @@ systemctl --user disable --now omnivox-api    # stop and remove from startup
 - **Keep-alive**: if nothing touched Omnivox for 7 min, it loads the home page.
 - **One request at a time**, with a random 1.5–4 s pause between requests.
 - Grades: a course page is only re-read when its summary changes, or every 6 h.
-- Class schedule: refreshed every 6 h (about 10 requests). Its pages use two
+- Class and exam schedules: refreshed every 6 h (about 10 and 5 requests). Its pages use two
   forms that only choose what to show (semester, short printable format);
   they are sent as POST like in the browser and change nothing.
 - `/mio/{id}` is the only call that may contact Omnivox: the first time an
@@ -112,6 +112,10 @@ curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule?session=current&day=monday"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule?day=today"   # only courses running today
 
+# Exam schedule (final exams): current semester + later ones once published
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/exams"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/exams?upcoming_only=true"
+
 # Cancelled classes (yours by default; refreshed every ~10 min)
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/cancellations"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/cancellations?mine_only=false"
@@ -128,6 +132,11 @@ curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades?course=201-SN3"
 `start`, `end`, `room`, `kind` such as Théorie/Laboratoire) and `week`, every
 meeting sorted by day and time. `session`: `all` (default), `current`, `next` or
 a code; `day`: `monday`…`sunday` or `today`.
+
+`/exams` returns, per semester (`code`, `name`, `current`, `available`,
+`message`): `exams` sorted by date, each with `date`, `start`, `end`, `room`,
+`mode` (e.g. in person), `course`, `course_code`, `group`, `teacher`.
+`session`: `all` (default), `current`, `next` or a code; `upcoming_only`.
 
 `/cancellations` reads Omnivox's "Cours annulés" page (all cancellations at
 the college). Each item: `date`, `start_time`/`end_time`, `room`, `course`,
@@ -165,7 +174,8 @@ unreachable.
 Each page is parsed in its own file: `omnivox/parsers/mio.py`,
 `omnivox/parsers/events.py` (calendar on the Omnivox home page),
 `omnivox/parsers/grades.py` (Léa), `omnivox/parsers/schedule.py` (class
-schedule), `omnivox/parsers/cancellations.py` (cancelled classes). Page addresses and link texts are in `.env`
+schedule), `omnivox/parsers/exams.py` (exam schedule),
+`omnivox/parsers/cancellations.py` (cancelled classes). Page addresses and link texts are in `.env`
 (see `.env.example`).
 
 ## Known limitations
@@ -182,7 +192,9 @@ schedule), `omnivox/parsers/cancellations.py` (cancelled classes). Page addresse
 - **Grades**: current semester only; evaluation dates are text without a year.
 - **Schedule**: read from the "short" printable version (the weekly grid is an
   image). Only regular weekly classes: no one-off changes, cancellations or
-  exams (see `/events`); current and later semesters only.
+  exams (see `/exams`); current and later semesters only.
+- **Exams**: only what Omnivox's "Horaire d'examens" lists (final exams);
+  in-class tests and quizzes are in `/events` (Léa).
 - **Cancelled classes are untested with real data**: the parser was written
   from the page's stylesheet while the list was empty. Each item keeps its raw
   `text`; if fields come out `null`, fix `omnivox/parsers/cancellations.py`.

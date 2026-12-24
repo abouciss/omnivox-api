@@ -74,6 +74,7 @@ class Settings:
     session_file: Path
     events_path: str
     schedule_path: str
+    exams_path: str
     cancellations_path: str
     cancellations_entry_path: str
     lea_path: str
@@ -130,6 +131,10 @@ def load_settings() -> Settings:
         cancellations_entry_path=os.getenv(
             "OMNIVOX_CANCELLATIONS_ENTRY_PATH",
             "/intr/Module/ServicesExterne/Skytech.aspx?IdServiceSkytech=Skytech_Omnivox&lk=%2fintr%2fModule%2fCoursAnnules%2fListe.aspx&IdService=CRSA",
+        ),
+        exams_path=os.getenv(
+            "OMNIVOX_EXAMS_PATH",
+            "/intr/Module/ServicesExterne/Skytech.aspx?IdServiceSkytech=Skytech_Omnivox&lk=%2festd%2fhrex%2fExamen.ovx&IdService=HOREX",
         ),
         schedule_path=os.getenv(
             "OMNIVOX_SCHEDULE_PATH",
