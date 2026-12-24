@@ -74,6 +74,8 @@ class Settings:
     session_file: Path
     events_path: str
     schedule_path: str
+    cancellations_path: str
+    cancellations_entry_path: str
     lea_path: str
     mio_list_path: str
     mio_message_path: str
@@ -124,6 +126,11 @@ def load_settings() -> Settings:
         delay_max=float(os.getenv("REQUEST_DELAY_MAX", "4.0")),
         session_file=session_file,
         events_path=os.getenv("OMNIVOX_EVENTS_PATH", "/intr/"),
+        cancellations_path=os.getenv("OMNIVOX_CANCELLATIONS_PATH", "/intr/Module/CoursAnnules/Liste.aspx"),
+        cancellations_entry_path=os.getenv(
+            "OMNIVOX_CANCELLATIONS_ENTRY_PATH",
+            "/intr/Module/ServicesExterne/Skytech.aspx?IdServiceSkytech=Skytech_Omnivox&lk=%2fintr%2fModule%2fCoursAnnules%2fListe.aspx&IdService=CRSA",
+        ),
         schedule_path=os.getenv(
             "OMNIVOX_SCHEDULE_PATH",
             "/intr/Module/ServicesExterne/Skytech.aspx?IdServiceSkytech=Skytech_Omnivox&lk=%2festd%2fhrre%2fHoraire.ovx&IdService=HOR",

@@ -114,6 +114,20 @@ def grades(course: str | None = None, summary_only: bool = False):
     return {**_meta(store.grades), "count": len(data), "courses": data}
 
 
+@app.get("/cancellations", dependencies=[Depends(require_key)])
+def cancellations(mine_only: bool = True, include_past: bool = False):
+    """Cancelled classes from Omnivox's "Cours annulés" page. mine_only: only
+    your courses (default). include_past: keep ones dated before today."""
+    from datetime import date
+
+    items = _stored(store.cancellations)
+    today = date.today().isoformat()
+    out = [c for c in items
+           if (not mine_only or c["is_mine"])
+           and (include_past or c["date"] is None or c["date"] >= today)]
+    return {**_meta(store.cancellations), "count": len(out), "cancellations": out}
+
+
 @app.get("/schedule", dependencies=[Depends(require_key)])
 def schedule(session: str = "all", day: str | None = None):
     """Class schedule. session: all (current + later), current, next, or a code
@@ -136,6 +150,13 @@ def schedule(session: str = "all", day: str | None = None):
             m for m in x["week"] if m["day"] == wanted and (
                 not only_running or ((m["start_date"] or "") <= today <= (m["end_date"] or "9999")))
         ]} for x in sessions]
+        if only_running:  # mark today's classes that Omnivox lists as cancelled
+            cancelled = [c for c in (store.cancellations.data or []) if c["is_mine"] and c["date"] == today]
+            for x in sessions:
+                x["week"] = [{**m, "cancelled": next(
+                    (c for c in cancelled if c["course_code"] == m["course_code"]
+                     and (c["start_time"] is None or c["start_time"] == m["start"])), None)}
+                    for m in x["week"]]
     return {**_meta(store.schedule), "count": len(sessions), "sessions": sessions}
 
 

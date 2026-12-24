@@ -112,6 +112,10 @@ curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule?session=current&day=monday"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/schedule?day=today"   # only courses running today
 
+# Cancelled classes (yours by default; refreshed every ~10 min)
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/cancellations"
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/cancellations?mine_only=false"
+
 # Grades per course, with every evaluation, its class average and comments
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades?summary_only=true"
@@ -124,6 +128,13 @@ curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/grades?course=201-SN3"
 `start`, `end`, `room`, `kind` such as Théorie/Laboratoire) and `week`, every
 meeting sorted by day and time. `session`: `all` (default), `current`, `next` or
 a code; `day`: `monday`…`sunday` or `today`.
+
+`/cancellations` reads Omnivox's "Cours annulés" page (all cancellations at
+the college). Each item: `date`, `start_time`/`end_time`, `room`, `course`,
+`course_code`, `group`, `teacher`, `comment`, `posted`, `new`, `is_mine` and the
+raw `text`. `is_mine` comes from Omnivox's own marker, or a course code in your
+schedule. `/schedule?day=today` adds `cancelled` (the matching item) to each
+of today's classes.
 
 Event categories: `LEA` (type `assignment`, `evaluation`, `class_event`),
 `EXAMEN`, `COURS`, `CALSCOLAIRE`, `RENDEZVOUS`, `COMMUNAUTE`. Course status in
@@ -154,7 +165,7 @@ unreachable.
 Each page is parsed in its own file: `omnivox/parsers/mio.py`,
 `omnivox/parsers/events.py` (calendar on the Omnivox home page),
 `omnivox/parsers/grades.py` (Léa), `omnivox/parsers/schedule.py` (class
-schedule). Page addresses and link texts are in `.env`
+schedule), `omnivox/parsers/cancellations.py` (cancelled classes). Page addresses and link texts are in `.env`
 (see `.env.example`).
 
 ## Known limitations
@@ -172,6 +183,9 @@ schedule). Page addresses and link texts are in `.env`
 - **Schedule**: read from the "short" printable version (the weekly grid is an
   image). Only regular weekly classes: no one-off changes, cancellations or
   exams (see `/events`); current and later semesters only.
+- **Cancelled classes are untested with real data**: the parser was written
+  from the page's stylesheet while the list was empty. Each item keeps its raw
+  `text`; if fields come out `null`, fix `omnivox/parsers/cancellations.py`.
 - **Re-login needs a "remembered device"**: if Omnivox forgets it (password
   change, cookie expiry), run `python login.py` again.
 - **Secrets in plain text**: password in `.env`, cookies in `session.json`

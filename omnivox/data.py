@@ -18,6 +18,7 @@ import requests
 from .client import OmnivoxClient, SessionExpired
 from .config import Settings
 from .parsers import ParseError
+from .parsers.cancellations import parse_cancellations
 from .parsers.events import parse_events
 from .parsers.grades import find_link, parse_course_grades, parse_grades_summary
 from .parsers.schedule import (find_printable_link, parse_session_picker, parse_short_schedule,
@@ -74,11 +75,12 @@ class Store:
         self.events = Dataset("events")
         self.grades = Dataset("grades")
         self.schedule = Dataset("schedule")
+        self.cancellations = Dataset("cancellations")
         self._bodies: dict[str, dict] = {}   # message id -> parsed message
         self._course_cache: dict[str, dict] = {}
 
     def datasets(self) -> list[Dataset]:
-        return [self.mio, self.events, self.grades, self.schedule]
+        return [self.mio, self.events, self.grades, self.schedule, self.cancellations]
 
     def _run(self, ds: Dataset, fetch) -> None:
         """Refresh one dataset; on failure keep the old copy and record the error.
@@ -127,6 +129,25 @@ class Store:
                 "evaluations": detail["evaluations"] if detail else [],
             })
         return out
+
+    # ----- Cancelled classes -----
+    def refresh_cancellations(self) -> None:
+        self._run(self.cancellations, self._fetch_cancellations)
+
+    def _fetch_cancellations(self) -> list[dict]:
+        r = self.c.get(self.s.cancellations_path)
+        if "CoursAnnuleDefault" not in r.text:  # direct load didn't work: go through the portal link
+            log.info("Cancelled classes: direct page didn't load, using the portal link")
+            r = self._follow_js(self.c.get(self.s.cancellations_entry_path))
+        items = parse_cancellations(r.text)
+        # also count as "mine" anything matching a course in my current schedule
+        mine = {(c["course_code"], c["group"]) for sess in (self.schedule.data or []) for c in sess["courses"]
+                if c["course_code"]}
+        codes = {code for code, _ in mine}
+        for it in items:
+            if not it["is_mine"] and it["course_code"] in codes:
+                it["is_mine"] = it["group"] is None or (it["course_code"], it["group"]) in mine
+        return items
 
     # ----- Class schedule -----
     def schedule_stale(self) -> bool:

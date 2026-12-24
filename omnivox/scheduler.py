@@ -60,12 +60,13 @@ class Scheduler:
         self._backoff = min(self._backoff * 2, BACKOFF_MAX)
 
     def _refresh_all(self) -> None:
-        log.info("Refreshing MIO, events, grades")
+        log.info("Refreshing MIO, events, grades, cancellations")
         try:
             # events first: it loads the home page, which also keeps the session alive
             jobs = [self.store.refresh_events, self.store.refresh_mio, self.store.refresh_grades]
             if self.store.schedule_stale():  # class schedule: every ~6 h only
                 jobs.append(self.store.refresh_schedule)
+            jobs.append(self.store.refresh_cancellations)  # after the schedule (used to spot mine)
             for refresh in jobs:
                 if self._stop.is_set():
                     return
