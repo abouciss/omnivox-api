@@ -85,6 +85,9 @@ systemctl --user disable --now omnivox-api    # stop and remove from startup
 - **One request at a time**, with a random 1.5–4 s pause between requests.
 - Grades: a course page is only re-read when its summary changes, or every 6 h.
 - Class and exam schedules: refreshed every 6 h (about 10 and 5 requests).
+- Léa assignments: 2 requests per refresh, plus a course's list when its
+  summary changes (or every 6 h). Announcements: 1 request. Absences: 2
+  requests every hour.
 - Léa documents: 2 requests per refresh; a course's list is only re-read when
   its summary changes (or every 6 h). The first refresh after a start reads
   every course, so it takes a few minutes. Its pages use two
@@ -120,6 +123,17 @@ curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/documents?summary_only=true
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/documents?course=201-SN1&new_only=true"
 curl -OJ -H "X-API-Key: $API_KEY" http://127.0.0.1:8000/documents/DOCUMENT_ID/download
 
+# Léa assignments: all, or only those not submitted and still due
+curl -H "X-API-Key: $API_KEY" http://127.0.0.1:8000/assignments
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/assignments?pending_only=true&upcoming_only=true"
+
+# Léa announcements (communiqués), and one in full
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/communiques?unread_only=true"
+curl -H "X-API-Key: $API_KEY" http://127.0.0.1:8000/communiques/COMMUNIQUE_ID
+
+# Absences this semester (hours per course)
+curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/absences?course=201-SN3"
+
 # Exam schedule (final exams): current semester + later ones once published
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/exams"
 curl -H "X-API-Key: $API_KEY" "http://127.0.0.1:8000/exams?upcoming_only=true"
@@ -150,6 +164,23 @@ Omnivox when you ask (videos can only be watched on Léa). **Downloading a new
 document removes its "new" star on Omnivox** (and teachers may see it as
 viewed), so new documents are refused with **409** unless you set
 `LEA_ALLOW_DOWNLOAD_NEW=true`.
+
+`/assignments` returns, per course (`assignment_count`, `next_due_text`,
+`has_unopened`, `has_new_correction`): `assignments`, each with `category`,
+`title`, `due` (ISO), `submission_mode` (e.g. "via Léa"), `submitted`,
+`submissions` (`submitted_at`, `file_name`), `statement_not_opened` and
+`new_correction`. Only the lists are read: the API never opens an assignment
+(that counts its statement as retrieved) and never submits anything.
+
+`/communiques` lists Léa announcements from the Léa home page: `id`, `course`,
+`course_code`, `group`, `date`, `title` (Léa may cut long ones:
+`title_truncated`) and `unread`. `/communiques/{id}` adds `author`,
+`published`, `body` and `body_html`. **Opening an unread announcement marks it
+read on Omnivox, with no way back**, so unread ones are refused with **409**
+unless you set `LEA_ALLOW_OPEN_UNREAD_COMMUNIQUES=true`.
+
+`/absences` returns the semester's absences per course: `total_hours` and
+`absences` (`date`, `hours`), plus the overall `total_hours`.
 
 `/exams` returns, per semester (`code`, `name`, `current`, `available`,
 `message`): `exams` sorted by date, each with `date`, `start`, `end`, `room`,
@@ -193,7 +224,7 @@ Each page is parsed in its own file: `omnivox/parsers/mio.py`,
 `omnivox/parsers/events.py` (calendar on the Omnivox home page),
 `omnivox/parsers/grades.py` (Léa), `omnivox/parsers/schedule.py` (class
 schedule), `omnivox/parsers/exams.py` (exam schedule), `omnivox/parsers/documents.py`
-(Léa documents),
+(Léa documents), `assignments.py`, `communiques.py`, `absences.py`,
 `omnivox/parsers/cancellations.py` (cancelled classes). Page addresses and link texts are in `.env`
 (see `.env.example`).
 
@@ -212,6 +243,9 @@ schedule), `omnivox/parsers/exams.py` (exam schedule), `omnivox/parsers/document
 - **Schedule**: read from the "short" printable version (the weekly grid is an
   image). Only regular weekly classes: no one-off changes, cancellations or
   exams (see `/exams`); current and later semesters only.
+- **Announcements**: only those shown on the Léa home page are listed (the
+  recent ones per course); unread ones can't be opened without marking them
+  read. Assignment statements and submitted files can't be downloaded.
 - **Documents**: new ones can't be downloaded without removing their star;
   videos aren't downloadable; links to outside sites aren't listed.
 - **Exams**: only what Omnivox's "Horaire d'examens" lists (final exams);

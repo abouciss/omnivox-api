@@ -150,6 +150,63 @@ def document_download(doc_id: str):
         "Content-Disposition": f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"})
 
 
+def _course_match(c: dict, q: str) -> bool:
+    q = q.lower()
+    return q in (c.get("course_code") or "").lower() or q in (c.get("course") or "").lower()
+
+
+@app.get("/assignments", dependencies=[Depends(require_key)])
+def assignments(course: str | None = None, pending_only: bool = False, upcoming_only: bool = False):
+    """Léa assignments per course. pending_only: not submitted yet.
+    upcoming_only: due date still ahead."""
+    data = _stored(store.assignments)
+    if course:
+        data = [c for c in data if _course_match(c, course)]
+    now = datetime.now().strftime("%Y-%m-%dT%H:%M")
+    def keep(a):
+        if pending_only and a["submitted"]:
+            return False
+        return not upcoming_only or (a["due"] is not None and a["due"] >= now[:len(a["due"])])
+    if pending_only or upcoming_only:
+        data = [{**c, "assignments": [a for a in c["assignments"] if keep(a)]} for c in data]
+        data = [c for c in data if c["assignments"]]
+    return {**_meta(store.assignments), "count": len(data), "courses": data}
+
+
+@app.get("/communiques", dependencies=[Depends(require_key)])
+def communiques(course: str | None = None, unread_only: bool = False):
+    """Léa announcements (newest per course first)."""
+    data = _stored(store.communiques)
+    if course:
+        data = [c for c in data if _course_match(c, course)]
+    if unread_only:
+        data = [c for c in data if c["unread"]]
+    return {**_meta(store.communiques), "count": len(data), "communiques": data}
+
+
+@app.get("/communiques/{cid}", dependencies=[Depends(require_key)])
+def communique(cid: str):
+    try:
+        return store.communique(cid)
+    except NotFound as e:
+        raise HTTPException(404, detail=str(e))
+    except NotAllowed as e:
+        raise HTTPException(409, detail=str(e))
+    except NotReady as e:
+        raise HTTPException(503, detail=str(e))
+    except Exception as e:
+        raise HTTPException(502, detail=describe(e))
+
+
+@app.get("/absences", dependencies=[Depends(require_key)])
+def absences(course: str | None = None):
+    """Léa absences for the current semester, per course (hours)."""
+    data = _stored(store.absences)
+    courses = [c for c in data["courses"] if not course or _course_match(c, course)]
+    return {**_meta(store.absences), "session": data["session"],
+            "total_hours": round(sum(c["total_hours"] for c in courses), 2), "courses": courses}
+
+
 @app.get("/exams", dependencies=[Depends(require_key)])
 def exams(session: str = "all", upcoming_only: bool = False):
     """Exam schedule. session: all (current + later), current, next or a code

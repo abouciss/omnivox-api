@@ -18,7 +18,10 @@ import requests
 from .client import OmnivoxClient, SessionExpired
 from .config import Settings
 from .parsers import ParseError
+from .parsers.absences import parse_absences
+from .parsers.assignments import parse_assignments_summary, parse_course_assignments
 from .parsers.cancellations import parse_cancellations
+from .parsers.communiques import parse_communique, parse_communique_list
 from .parsers.documents import DOC_ID, parse_course_documents, parse_documents_summary
 from .parsers.events import parse_events
 from .parsers.exams import parse_exams
@@ -29,6 +32,7 @@ from .parsers.mio import MESSAGE_ID, parse_mio_list, parse_mio_message
 
 log = logging.getLogger("omnivox.data")
 
+ABSENCES_MAX_AGE = 3600  # absences change rarely
 COURSE_DETAIL_MAX_AGE = 6 * 3600  # re-read unchanged course pages this often
 SCHEDULE_MAX_AGE = 6 * 3600       # schedules rarely change
 _JS_REDIRECT = re.compile(r"location\.replace\(decodeURIComponent\('([^']+)'\)\)")
@@ -84,12 +88,18 @@ class Store:
         self.cancellations = Dataset("cancellations")
         self.exams = Dataset("exams")
         self.documents = Dataset("documents")
+        self.assignments = Dataset("assignments")
+        self.communiques = Dataset("communiques")
+        self.absences = Dataset("absences")
+        self._assign_cache: dict[tuple, dict] = {}
+        self._communique_bodies: dict[str, dict] = {}
         self._docs_cache: dict[tuple, dict] = {}
         self._bodies: dict[str, dict] = {}   # message id -> parsed message
         self._course_cache: dict[str, dict] = {}
 
     def datasets(self) -> list[Dataset]:
-        return [self.mio, self.events, self.grades, self.schedule, self.exams, self.cancellations, self.documents]
+        return [self.mio, self.events, self.grades, self.schedule, self.exams, self.cancellations, self.documents,
+                self.assignments, self.communiques, self.absences]
 
     def _run(self, ds: Dataset, fetch) -> None:
         """Refresh one dataset; on failure keep the old copy and record the error.
@@ -200,6 +210,73 @@ class Store:
         doc["new"] = False  # Omnivox now counts it as retrieved
         course["new_count"] = sum(d["new"] for d in course["documents"])
         return r.content, r.headers.get("content-type") or "application/octet-stream", name
+
+    # ----- Léa assignments (never opens one: that counts the statement as retrieved) -----
+    def refresh_assignments(self) -> None:
+        self._run(self.assignments, self._fetch_assignments)
+
+    def _fetch_assignments(self) -> list[dict]:
+        lea = self.c.get(self.s.lea_path)
+        summary = self.c.get(urljoin(lea.url, find_link(lea.text, self.s.labels.assignments_link)))
+        out = []
+        for course in parse_assignments_summary(summary.text):
+            href = course.pop("_href")
+            key = (course["course_code"], course["group"])
+            sig = (course["assignment_count"], course["next_due_text"], course["has_unopened"],
+                   course["has_new_correction"])
+            old = self._assign_cache.get(key)
+            if course["assignment_count"] == 0:
+                items = []
+            elif old and old["sig"] == sig and time.time() - old["at"] < COURSE_DETAIL_MAX_AGE:
+                items = old["items"]
+            else:
+                items = parse_course_assignments(self.c.get(urljoin(summary.url, href)).text)
+                self._assign_cache[key] = {"sig": sig, "at": time.time(), "items": items}
+            out.append({**course, "assignments": items})
+        return out
+
+    # ----- Léa announcements (list from the Léa home page) -----
+    def refresh_communiques(self) -> None:
+        self._run(self.communiques, self._fetch_communiques)
+
+    def _fetch_communiques(self) -> list[dict]:
+        items = parse_communique_list(self.c.get(self.s.lea_path).text)
+        return [self._public(i) for i in items]
+
+    def communique(self, cid: str) -> dict:
+        if not re.fullmatch(r"[0-9a-f]{16}", cid):
+            raise NotFound("Not an announcement id")
+        if cid in self._communique_bodies:
+            return self._communique_bodies[cid]
+        known = next((i for i in self.communiques.get() if i["id"] == cid), None)
+        if known is None:
+            raise NotFound("Announcement not in your latest Léa list")
+        lea = self.c.get(self.s.lea_path)  # fresh session links
+        live = next((i for i in parse_communique_list(lea.text) if i["id"] == cid), None)
+        if live is None or not live["_url"]:
+            raise NotFound("Announcement no longer listed on Léa")
+        if live["unread"] and not self.s.lea_allow_open_unread_communiques:
+            raise NotAllowed("This announcement is unread: opening it marks it read on Omnivox, "
+                             "and it can't be made unread again. Read it on Léa first, "
+                             "or set LEA_ALLOW_OPEN_UNREAD_COMMUNIQUES=true.")
+        body = parse_communique(self.c.get(urljoin(lea.url, live["_url"])).text)
+        full = {**self._public(live), **body, "unread": False, "title_truncated": False}
+        known["unread"] = False
+        if not live["unread"]:
+            self._communique_bodies[cid] = full  # announcements don't change once read
+        return full
+
+    # ----- Léa absences -----
+    def absences_stale(self) -> bool:
+        return self.absences.updated is None or time.time() - self.absences.updated > ABSENCES_MAX_AGE
+
+    def refresh_absences(self) -> None:
+        self._run(self.absences, self._fetch_absences)
+
+    def _fetch_absences(self) -> dict:
+        lea = self.c.get(self.s.lea_path)
+        r = self.c.get(urljoin(lea.url, find_link(lea.text, self.s.labels.absences_link)))
+        return parse_absences(r.text)
 
     # ----- Exam schedule -----
     def exams_stale(self) -> bool:

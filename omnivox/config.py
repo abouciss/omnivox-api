@@ -27,6 +27,8 @@ class Labels:
     English guesses first, then the French used by French-language Omnivox."""
     grades_link: tuple[str, ...]
     documents_link: tuple[str, ...]
+    assignments_link: tuple[str, ...]
+    absences_link: tuple[str, ...]
     current_grade: tuple[str, ...]
     final_grade_sent: tuple[str, ...]
     final_marker: tuple[str, ...]
@@ -44,6 +46,8 @@ def load_labels() -> Labels:
             "LEA_GRADES_LINK_TEXT",  # older name, still honoured
             "Assessment grades|Evaluation grades|Assessment marks|Evaluation marks|Grades|Notes d'évaluation")),
         documents_link=_alts("LABEL_DOCUMENTS_LINK", "Course documents|Distributed documents|Documents de cours"),
+        assignments_link=_alts("LABEL_ASSIGNMENTS_LINK", "Assignments|Travaux"),
+        absences_link=_alts("LABEL_ABSENCES_LINK", "My absences|List of my absences|Liste de mes absences"),
         current_grade=_alts("LABEL_CURRENT_GRADE", "Current grade|Current mark|Note actuelle"),
         final_grade_sent=_alts("LABEL_FINAL_GRADE_SENT",
                                "Final grade sent|Final grade transmitted|Final grade submitted|Final mark|Note finale transmise"),
@@ -85,6 +89,7 @@ class Settings:
     mio_allow_open_unread: bool
     mio_restore_unread: bool
     lea_allow_download_new: bool
+    lea_allow_open_unread_communiques: bool
     mio_reread_path: str
     locale: str
     labels: Labels
@@ -161,6 +166,8 @@ def load_settings() -> Settings:
         mio_restore_unread=_bool("MIO_RESTORE_UNREAD", True),
         # Downloading a new Léa document removes its "new" star on Omnivox.
         lea_allow_download_new=_bool("LEA_ALLOW_DOWNLOAD_NEW", False),
+        # Opening an unread Léa announcement marks it read on Omnivox.
+        lea_allow_open_unread_communiques=_bool("LEA_ALLOW_OPEN_UNREAD_COMMUNIQUES", False),
         mio_reread_path=os.getenv(
             "OMNIVOX_MIO_REREAD_PATH",
             "/WebApplication/Module.MIOE/Commun/Message/SetEtatIndicateur.asmx/ChangeIndicateurARelire",
